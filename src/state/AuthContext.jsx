@@ -1,14 +1,16 @@
-import { TOKEN_POLICY } from '../config/securityConfig.js'
 import { createContext, useContext, useMemo, useState, useEffect, useCallback } from 'react'
 import { apiRequest } from '../api/client.js'
 
 const AuthContext = createContext(null)
+
 const TOKEN_KEY = 'cms_token'
 const USER_KEY = 'cms_user'
 
 const LEGACY_TOKEN_KEY = 'auth_token'
 const LEGACY_USER_KEY = 'current_user'
 const SESSION_KEY = 'session_id'
+
+const TOKEN_EXPIRY_MS = 1000 * 60 * 60 // пример: 1 час
 
 function isTokenExpired(token) {
   if (!token) return true
@@ -27,6 +29,41 @@ function getTokenPayload(token) {
   } catch {
     return null
   }
+}
+
+// --- helpers для работы с хранилищем ---
+
+function persistAuthData(data) {
+  localStorage.setItem(TOKEN_KEY, data.token)
+  localStorage.setItem(USER_KEY, JSON.stringify(data.user))
+
+  // legacy-ключи
+  localStorage.setItem(LEGACY_TOKEN_KEY, data.token)
+}
+
+function clearAuthStorage() {
+  localStorage.removeItem(TOKEN_KEY)
+  localStorage.removeItem(USER_KEY)
+
+  localStorage.removeItem(LEGACY_TOKEN_KEY)
+  localStorage.removeItem(LEGACY_USER_KEY)
+  localStorage.removeItem(SESSION_KEY)
+}
+
+// --- helpers для API ---
+
+async function loginRequest(credentials) {
+  return apiRequest('/auth/login', {
+    method: 'POST',
+    body: credentials,
+  })
+}
+
+async function refreshRequest(token) {
+  return apiRequest('/auth/refresh', {
+    method: 'POST',
+    token,
+  })
 }
 
 export function AuthProvider({ children }) {
@@ -48,35 +85,44 @@ export function AuthProvider({ children }) {
     }
     window.addEventListener('click', handleActivity)
     window.addEventListener('keypress', handleActivity)
+    return () => {
+      window.removeEventListener('click', handleActivity)
+      window.removeEventListener('keypress', handleActivity)
+    }
+  }, [])
+
+  const logout = useCallback(() => {
+    clearAuthStorage()
+    setToken(null)
+    setUser(null)
+    setSessionExpired(false)
   }, [])
 
   const checkSession = useCallback(() => {
     const inactiveTime = Date.now() - lastActivity
-    if (inactiveTime > TOKEN_EXPIRY_MS) {
+    if (inactiveTime > TOKEN_EXPIRY_MS || isTokenExpired(token)) {
       setSessionExpired(true)
       logout()
     }
-  }, [lastActivity])
+  }, [lastActivity, token, logout])
 
-  const login = async (credentials) => {
+  useEffect(() => {
+    const intervalId = setInterval(checkSession, 60_000)
+    return () => clearInterval(intervalId)
+  }, [checkSession])
+
+  const login = useCallback(async (credentials) => {
     setLoading(true)
     setError(null)
 
-    const loginAttemptTime = Date.now()
-
     try {
-      const data = await apiRequest('/auth/login', {
-        method: 'POST',
-        body: credentials
-      })
-      localStorage.setItem(TOKEN_KEY, data.token)
-      localStorage.setItem(USER_KEY, JSON.stringify(data.user))
-
-      localStorage.setItem(LEGACY_TOKEN_KEY, data.token)
+      const data = await loginRequest(credentials)
+      persistAuthData(data)
 
       setToken(data.token)
       setUser(data.user)
       setLastActivity(Date.now())
+
       return data
     } catch (err) {
       setError(err.message)
@@ -84,16 +130,13 @@ export function AuthProvider({ children }) {
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
 
-  const refreshSession = async () => {
+  const refreshSession = useCallback(async () => {
     if (refreshing || !token) return
     setRefreshing(true)
     try {
-      const data = await apiRequest('/auth/refresh', {
-        method: 'POST',
-        token
-      })
+      const data = await refreshRequest(token)
       localStorage.setItem(TOKEN_KEY, data.token)
       setToken(data.token)
     } catch {
@@ -101,26 +144,13 @@ export function AuthProvider({ children }) {
     } finally {
       setRefreshing(false)
     }
-  }
+  }, [refreshing, token, logout])
 
-  const logout = () => {
-    localStorage.removeItem(TOKEN_KEY)
-    localStorage.removeItem(USER_KEY)
-
-    localStorage.removeItem(LEGACY_TOKEN_KEY)
-    localStorage.removeItem(LEGACY_USER_KEY)
-    localStorage.removeItem(SESSION_KEY)
-
-    setToken(null)
-    setUser(null)
-    setSessionExpired(false)
-  }
-
-  const updateUser = (updates) => {
+  const updateUser = useCallback((updates) => {
     const updatedUser = { ...user, ...updates }
     localStorage.setItem(USER_KEY, JSON.stringify(updatedUser))
     setUser(updatedUser)
-  }
+  }, [user])
 
   const value = useMemo(
     () => ({
@@ -134,9 +164,9 @@ export function AuthProvider({ children }) {
       refreshSession,
       updateUser,
       sessionExpired,
-      lastActivity
+      lastActivity,
     }),
-    [token, user, loading, error, sessionExpired, lastActivity]
+    [token, user, loading, error, login, logout, refreshSession, updateUser, sessionExpired, lastActivity],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
@@ -153,6 +183,6 @@ export const useSession = () => {
   return {
     isValid: Boolean(token) && !sessionExpired,
     lastActivity,
-    isExpired: sessionExpired
+    isExpired: sessionExpired,
   }
 }
