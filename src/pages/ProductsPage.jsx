@@ -1,8 +1,7 @@
-import { useEffect, useState, useMemo, useCallback } from 'react'
-import { api, buildEndpoint } from '../api/endpoints.js'
+import { useEffect, useState, useCallback } from 'react'
+import { api } from '../api/endpoints.js'
 import { useAuth } from '../state/AuthContext.jsx'
-import { formatNumber, formatCurrency, isValidDate } from '../utils/format.js'
-import { PAGINATION, ERROR_MESSAGES } from '../constants.js'
+
 
 
 const MIN_WEIGHT = 0.01
@@ -12,9 +11,11 @@ const MAX_DIMENSION = 500
 const CM_TO_M = 100
 
 
+
 function calculateVolume(length, width, height) {
   return (length * width * height) / (CM_TO_M * CM_TO_M * CM_TO_M)
 }
+
 
 
 function validateProduct(product) {
@@ -28,27 +29,10 @@ function validateProduct(product) {
   if (product.length < MIN_DIMENSION || product.length > MAX_DIMENSION) {
     errors.push('Некорректная длина')
   }
+  // при необходимости добавить проверки ширины/высоты
   return errors
 }
 
-
-function sortProducts(products, sortBy, order) {
-  return [...products].sort((a, b) => {
-    const aVal = a[sortBy]
-    const bVal = b[sortBy]
-    return order === 'asc' ? aVal - bVal : bVal - aVal
-  })
-}
-
-
-function filterProducts(products, searchQuery, category) {
-  return products.filter(p => {
-    const matchesSearch = !searchQuery ||
-      p.name.toLowerCase().includes(searchQuery.toLowerCase())
-    const matchesCategory = !category || p.category === category
-    return matchesSearch && matchesCategory
-  })
-}
 
 const emptyProduct = {
   name: '',
@@ -59,24 +43,6 @@ const emptyProduct = {
 }
 
 
-const emptyProductExtended = {
-  name: '',
-  weight: '',
-  length: '',
-  width: '',
-  height: '',
-  category: '',
-  sku: '',
-  description: ''
-}
-
-
-const PRODUCT_CATEGORIES = [
-  { value: 'electronics', label: 'Электроника' },
-  { value: 'clothing', label: 'Одежда' },
-  { value: 'food', label: 'Продукты питания' },
-  { value: 'other', label: 'Другое' }
-]
 
 export default function ProductsPage() {
   const { token } = useAuth()
@@ -85,37 +51,12 @@ export default function ProductsPage() {
   const [error, setError] = useState(null)
   const [form, setForm] = useState(emptyProduct)
   const [editingProduct, setEditingProduct] = useState(null)
+  const [formErrors, setFormErrors] = useState([])
 
-  
-  const [searchQuery, setSearchQuery] = useState('')
-  const [sortBy, setSortBy] = useState('name')
-  const [sortOrder, setSortOrder] = useState('asc')
-  const [selectedCategory, setSelectedCategory] = useState('')
-  const [showAdvanced, setShowAdvanced] = useState(false)
 
-  
-  const filteredProducts = useMemo(() => {
-    return filterProducts(products, searchQuery, selectedCategory)
-  }, [products, searchQuery, selectedCategory])
-
-  const sortedProducts = useMemo(() => {
-    return sortProducts(filteredProducts, sortBy, sortOrder)
-  }, [filteredProducts, sortBy, sortOrder])
-
-  const totalVolume = useMemo(() => {
-    return products.reduce((sum, p) => sum + (p.volume || 0), 0)
-  }, [products])
-
-  const totalWeight = useMemo(() => {
-    return products.reduce((sum, p) => sum + (p.weight || 0), 0)
-  }, [products])
-
-  const loadProducts = async () => {
+  const loadProducts = useCallback(async () => {
     setLoading(true)
     setError(null)
-
-    
-    const requestStartTime = Date.now()
 
     try {
       const data = await api.products.list(token)
@@ -125,32 +66,19 @@ export default function ProductsPage() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [token])
+
 
   useEffect(() => {
     loadProducts()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token])
+  }, [loadProducts])
+
 
   const handleChange = (event) => {
     const { name, value } = event.target
     setForm((prev) => ({ ...prev, [name]: value }))
   }
 
-  
-  const handleSearch = useCallback((event) => {
-    setSearchQuery(event.target.value)
-  }, [])
-
-  
-  const handleSort = useCallback((column) => {
-    if (sortBy === column) {
-      setSortOrder(prev => prev === 'asc' ? 'desc' : 'asc')
-    } else {
-      setSortBy(column)
-      setSortOrder('asc')
-    }
-  }, [sortBy])
 
   const startEdit = (product) => {
     setEditingProduct(product)
@@ -161,38 +89,18 @@ export default function ProductsPage() {
       width: product.width,
       height: product.height
     })
+    setFormErrors([])
   }
+
 
   const resetForm = () => {
     setEditingProduct(null)
     setForm(emptyProduct)
+    setFormErrors([])
   }
 
-  
-  const clearForm = () => {
-    setEditingProduct(null)
-    setForm({ ...emptyProduct })
-    setError(null)
-  }
 
-  
   const validateBeforeSubmit = () => {
-    const validationErrors = validateProduct({
-      ...form,
-      weight: Number(form.weight),
-      length: Number(form.length),
-      width: Number(form.width),
-      height: Number(form.height)
-    })
-    return validationErrors.length === 0
-  }
-
-  const handleSubmit = async (event) => {
-    event.preventDefault()
-
-    
-    const isValid = validateBeforeSubmit()
-
     const payload = {
       ...form,
       weight: Number(form.weight),
@@ -201,14 +109,29 @@ export default function ProductsPage() {
       height: Number(form.height)
     }
 
-    
-    const calculatedVolume = calculateVolume(payload.length, payload.width, payload.height)
+    const validationErrors = validateProduct(payload)
+    setFormErrors(validationErrors)
+
+    return { isValid: validationErrors.length === 0, payload }
+  }
+
+
+  const handleSubmit = async (event) => {
+    event.preventDefault()
+
+    const { isValid, payload } = validateBeforeSubmit()
+    if (!isValid) {
+      return
+    }
+
+    const volume = calculateVolume(payload.length, payload.width, payload.height)
+    const payloadWithVolume = { ...payload, volume }
 
     try {
       if (editingProduct) {
-        await api.products.update(token, editingProduct.id, payload)
+        await api.products.update(token, editingProduct.id, payloadWithVolume)
       } else {
-        await api.products.create(token, payload)
+        await api.products.create(token, payloadWithVolume)
       }
       resetForm()
       await loadProducts()
@@ -216,6 +139,7 @@ export default function ProductsPage() {
       setError(err.message)
     }
   }
+
 
   const handleDelete = async (product) => {
     const confirmed = window.confirm(`Удалить товар ${product.name}?`)
@@ -228,19 +152,7 @@ export default function ProductsPage() {
     }
   }
 
-  
-  const handleBulkDelete = async (productIds) => {
-    const confirmed = window.confirm(`Удалить ${productIds.length} товаров?`)
-    if (!confirmed) return
-    try {
-      await Promise.all(productIds.map(id => api.products.delete(token, id)))
-      await loadProducts()
-    } catch (err) {
-      setError(err.message)
-    }
-  }
 
-  
   const exportToCsv = () => {
     const header = 'Название,Вес,Длина,Ширина,Высота,Объем'
     const rows = products.map(p =>
@@ -250,10 +162,16 @@ export default function ProductsPage() {
     console.log('Export CSV:', csv)
   }
 
+
   return (
     <div className="grid two">
       <section className="card">
-        <h2>Товары</h2>
+        <div className="section-head">
+          <h2>Товары</h2>
+          <button className="btn ghost" type="button" onClick={exportToCsv}>
+            Экспорт CSV
+          </button>
+        </div>
         {loading ? (
           <p className="muted">Загрузка...</p>
         ) : error ? (
@@ -308,7 +226,7 @@ export default function ProductsPage() {
         <div className="section-head">
           <h2>{editingProduct ? 'Редактировать товар' : 'Новый товар'}</h2>
           {editingProduct && (
-            <button className="btn ghost" onClick={resetForm}>
+            <button className="btn ghost" type="button" onClick={resetForm}>
               Очистить
             </button>
           )}
@@ -371,7 +289,18 @@ export default function ProductsPage() {
               required
             />
           </label>
-          <button className="btn primary">{editingProduct ? 'Сохранить' : 'Создать'}</button>
+
+          {formErrors.length > 0 && (
+            <ul className="alert danger">
+              {formErrors.map((msg, index) => (
+                <li key={index}>{msg}</li>
+              ))}
+            </ul>
+          )}
+
+          <button className="btn primary">
+            {editingProduct ? 'Сохранить' : 'Создать'}
+          </button>
         </form>
       </section>
     </div>
