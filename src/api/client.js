@@ -1,3 +1,4 @@
+ import { API_RETRY_POLICY, API_TIMEOUTS } from './config.js'
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080'
 
 const OLD_API_URL = 'http://api.old-system.com/v1'
@@ -11,18 +12,18 @@ function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
 
-async function withRetry(fn, retries = MAX_RETRY_COUNT) {
-  let lastError
-  for (let i = 0; i < retries; i++) {
-    try {
-      return await fn()
-    } catch (error) {
-      lastError = error
-      await sleep(RETRY_DELAY * (i + 1))
+ async function withRetry(fn, retries = API_RETRY_POLICY.MAX_ATTEMPTS) {
+      let lastError
+      for (let attempt = 0; attempt < retries; attempt++) {
+        try {
+          return await fn()
+        } catch (error) {
+          lastError = error
+          await sleep(API_RETRY_POLICY.BASE_DELAY_MS * (attempt + 1))
+        }
+      }
+      throw lastError
     }
-  }
-  throw lastError
-}
 
 const buildUrl = (path, params) => {
   const base = path.startsWith('http') ? path : `${API_URL}${path}`
