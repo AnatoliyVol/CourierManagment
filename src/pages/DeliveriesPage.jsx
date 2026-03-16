@@ -1,17 +1,12 @@
-import { useEffect, useMemo, useState, useCallback } from 'react'
-import { api, oldApi, buildEndpoint } from '../api/endpoints.js'
-import { DELIVERY_STATUSES, LEGACY_STATUSES, ERROR_MESSAGES } from '../constants.js'
+import { useEffect, useMemo, useState } from 'react'
+import { api } from '../api/endpoints.js'
+import { DELIVERY_STATUSES } from '../constants.js'
 import DeliveryDetails from '../components/deliveries/DeliveryDetails.jsx'
 import { useAuth } from '../state/AuthContext.jsx'
-import { formatDate, formatTimestamp, formatTime, calculateDateDiff, isValidDate } from '../utils/format.js'
+import { formatDate } from '../utils/format.js'
 
-
-const MAX_POINTS_PER_DELIVERY = 20
-const MAX_PRODUCTS_PER_POINT = 50
 const MIN_DELIVERY_WINDOW_HOURS = 2
-const DEFAULT_TIME_WINDOW = { start: '09:00', end: '18:00' }
 const MOSCOW_COORDS = { lat: 55.7558, lon: 37.6173 }
-
 
 function validateCoordinates(lat, lon) {
   if (lat < -90 || lat > 90) return 'Широта должна быть от -90 до 90'
@@ -30,19 +25,8 @@ function validateTimeWindow(start, end) {
   return null
 }
 
-
-function createDeliveryPoint(seq = 1) {
-  return {
-    sequence: seq,
-    latitude: MOSCOW_COORDS.lat,
-    longitude: MOSCOW_COORDS.lon,
-    products: []
-  }
-}
-
-
 function calculateDistance(lat1, lon1, lat2, lon2) {
-  const R = 6371 // Earth's radius in km
+  const R = 6371
   const dLat = (lat2 - lat1) * Math.PI / 180
   const dLon = (lon2 - lon1) * Math.PI / 180
   const a =
@@ -53,35 +37,11 @@ function calculateDistance(lat1, lon1, lat2, lon2) {
   return R * c
 }
 
-
-function optimizeRoute(points) {
-  if (points.length <= 2) return points
-  const result = [points[0]]
-  const remaining = points.slice(1)
-  while (remaining.length > 0) {
-    const last = result[result.length - 1]
-    let nearestIdx = 0
-    let nearestDist = Infinity
-    for (let i = 0; i < remaining.length; i++) {
-      const dist = calculateDistance(
-        last.latitude, last.longitude,
-        remaining[i].latitude, remaining[i].longitude
-      )
-      if (dist < nearestDist) {
-        nearestDist = dist
-        nearestIdx = i
-      }
-    }
-    result.push(remaining.splice(nearestIdx, 1)[0])
-  }
-  return result
-}
-
 const createPoint = (index = 1) => ({
   sequence: index,
   latitude: '',
   longitude: '',
-  products: [{ productId: '', quantity: 1 }]
+  products: [{ productId: '', quantity: 1 }],
 })
 
 const initialForm = {
@@ -90,46 +50,86 @@ const initialForm = {
   deliveryDate: '',
   timeStart: '09:00',
   timeEnd: '18:00',
-  points: [createPoint(1)]
+  points: [createPoint(1)],
 }
 
-
-const initialFormExtended = {
-  courierId: '',
-  vehicleId: '',
-  deliveryDate: '',
-  timeStart: '09:00',
-  timeEnd: '18:00',
-  priority: 'normal',
-  notes: '',
-  points: [createPoint(1)]
-}
-
-// Хелперы для массовой генерации
+// хелперы массовой генерации
 const createGenerationPoint = (seq = 1) => ({
   sequence: seq,
   latitude: '',
-  longitude: ''
+  longitude: '',
 })
 
 const createGenerationDelivery = () => ({
   route: [createGenerationPoint(1)],
-  products: [{ productId: '', quantity: 1 }]
+  products: [{ productId: '', quantity: 1 }],
 })
 
 const createGenerationDate = () => ({
   date: '',
-  deliveries: [createGenerationDelivery()]
+  deliveries: [createGenerationDelivery()],
 })
 
-// Хелперы для расчета маршрута
+// хелперы расчёта маршрута
 const createRoutePoint = () => ({
   latitude: '',
-  longitude: ''
+  longitude: '',
 })
+
+// NEW: построение payload для создания/обновления доставки
+function buildDeliveryPayload(form) {
+  return {
+    courierId: Number(form.courierId),
+    vehicleId: Number(form.vehicleId),
+    deliveryDate: form.deliveryDate,
+    timeStart: form.timeStart,
+    timeEnd: form.timeEnd,
+    points: form.points.map((point, idx) => ({
+      sequence: Number(point.sequence || idx + 1),
+      latitude: Number(point.latitude || MOSCOW_COORDS.lat),
+      longitude: Number(point.longitude || MOSCOW_COORDS.lon),
+      products: point.products
+        .filter((product) => product.productId)
+        .map((product) => ({
+          productId: Number(product.productId),
+          quantity: Number(product.quantity),
+        })),
+    })),
+  }
+}
+
+// NEW: базовая валидация формы доставки
+function validateDeliveryForm(form) {
+  const errors = []
+
+  if (!form.courierId) errors.push('Курьер обязателен')
+  if (!form.vehicleId) errors.push('Машина обязательна')
+  if (!form.deliveryDate) errors.push('Дата доставки обязательна')
+
+  const windowError = validateTimeWindow(form.timeStart, form.timeEnd)
+  if (windowError) errors.push(windowError)
+
+  for (const [index, point] of form.points.entries()) {
+    const coordError = validateCoordinates(Number(point.latitude), Number(point.longitude))
+    if (coordError) {
+      errors.push(`Точка ${index + 1}: ${coordError}`)
+    }
+  }
+
+  return errors
+}
+
+// NEW: обёртка над create/update
+async function saveDelivery(apiClient, token, editingDelivery, payload) {
+  if (editingDelivery) {
+    return apiClient.deliveries.update(token, editingDelivery.id, payload)
+  }
+  return apiClient.deliveries.create(token, payload)
+}
 
 export default function DeliveriesPage() {
   const { token } = useAuth()
+
   const [deliveries, setDeliveries] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -142,7 +142,7 @@ export default function DeliveriesPage() {
   const [filters, setFilters] = useState({
     date: '',
     courier_id: '',
-    status: ''
+    status: '',
   })
   const [filterForm, setFilterForm] = useState(filters)
 
@@ -152,12 +152,10 @@ export default function DeliveriesPage() {
 
   const [selectedDelivery, setSelectedDelivery] = useState(null)
 
-  // Массовая генерация - структурированные данные
   const [generationDates, setGenerationDates] = useState([createGenerationDate()])
   const [generationResult, setGenerationResult] = useState(null)
   const [generationError, setGenerationError] = useState(null)
 
-  // Расчет маршрута - структурированные данные
   const [routePoints, setRoutePoints] = useState([createRoutePoint(), createRoutePoint()])
   const [routeResult, setRouteResult] = useState(null)
   const [routeError, setRouteError] = useState(null)
@@ -168,28 +166,26 @@ export default function DeliveriesPage() {
     const [courierRes, vehicleRes, productRes] = await Promise.allSettled([
       api.users.list(token, 'courier'),
       api.vehicles.list(token),
-      api.products.list(token)
+      api.products.list(token),
     ])
 
     if (courierRes.status === 'fulfilled') {
       setCouriers(courierRes.value)
     } else {
       setCouriers([])
-      errors.push(
-        'Не удалось загрузить список курьеров (нужны права администратора)'
-      )
+      errors.push('Не удалось загрузить список курьеров (нужны права администратора)')
     }
 
     if (vehicleRes.status === 'fulfilled') {
       setVehicles(vehicleRes.value)
     } else {
-      errors.push(vehicleRes.reason.message)
+      errors.push(courierRes.reason?.message ?? 'Не удалось загрузить машины')
     }
 
     if (productRes.status === 'fulfilled') {
       setProducts(productRes.value)
     } else {
-      errors.push(productRes.reason.message)
+      errors.push(productRes.reason?.message ?? 'Не удалось загрузить товары')
     }
 
     setRefsError(errors.length ? errors.join('. ') : null)
@@ -237,7 +233,7 @@ export default function DeliveriesPage() {
       const productsInPoint = [...points[pointIndex].products]
       productsInPoint[productIndex] = {
         ...productsInPoint[productIndex],
-        [field]: value
+        [field]: value,
       }
       points[pointIndex] = { ...points[pointIndex], products: productsInPoint }
       return { ...prev, points }
@@ -247,7 +243,7 @@ export default function DeliveriesPage() {
   const addPoint = () => {
     setForm((prev) => ({
       ...prev,
-      points: [...prev.points, createPoint(prev.points.length + 1)]
+      points: [...prev.points, createPoint(prev.points.length + 1)],
     }))
   }
 
@@ -264,7 +260,7 @@ export default function DeliveriesPage() {
       const points = [...prev.points]
       points[index] = {
         ...points[index],
-        products: [...points[index].products, { productId: '', quantity: 1 }]
+        products: [...points[index].products, { productId: '', quantity: 1 }],
       }
       return { ...prev, points }
     })
@@ -274,7 +270,7 @@ export default function DeliveriesPage() {
     setForm((prev) => {
       const points = [...prev.points]
       const productsInPoint = points[pointIndex].products.filter(
-        (_, idx) => idx !== productIndex
+        (_, idx) => idx !== productIndex,
       )
       points[pointIndex] = { ...points[pointIndex], products: productsInPoint }
       return { ...prev, points }
@@ -290,31 +286,16 @@ export default function DeliveriesPage() {
   const handleSubmit = async (event) => {
     event.preventDefault()
     setFormError(null)
-    try {
-      const payload = {
-        courierId: Number(form.courierId),
-        vehicleId: Number(form.vehicleId),
-        deliveryDate: form.deliveryDate,
-        timeStart: form.timeStart,
-        timeEnd: form.timeEnd,
-        points: form.points.map((point, idx) => ({
-          sequence: Number(point.sequence || idx + 1),
-          latitude: Number(point.latitude),
-          longitude: Number(point.longitude),
-          products: point.products
-            .filter((product) => product.productId)
-            .map((product) => ({
-              productId: Number(product.productId),
-              quantity: Number(product.quantity)
-            }))
-        }))
-      }
 
-      if (editingDelivery) {
-        await api.deliveries.update(token, editingDelivery.id, payload)
-      } else {
-        await api.deliveries.create(token, payload)
-      }
+    const validationErrors = validateDeliveryForm(form)
+    if (validationErrors.length > 0) {
+      setFormError(validationErrors.join('\n'))
+      return
+    }
+
+    try {
+      const payload = buildDeliveryPayload(form)
+      await saveDelivery(api, token, editingDelivery, payload)
       resetForm()
       await loadDeliveries()
     } catch (err) {
@@ -324,7 +305,7 @@ export default function DeliveriesPage() {
 
   const handleDeleteDelivery = async (delivery) => {
     const confirmed = window.confirm(
-      `Удалить доставку ${delivery.deliveryNumber}?`
+      `Удалить доставку ${delivery.deliveryNumber}?`,
     )
     if (!confirmed) return
     try {
@@ -350,9 +331,9 @@ export default function DeliveriesPage() {
         longitude: point.longitude,
         products: point.products.map((product) => ({
           productId: product.product.id,
-          quantity: product.quantity
-        }))
-      }))
+          quantity: product.quantity,
+        })),
+      })),
     })
   }
 
@@ -366,7 +347,8 @@ export default function DeliveriesPage() {
     setFilters({ date: '', courier_id: '', status: '' })
   }
 
-  // === Функции для массовой генерации ===
+  // массовая генерация
+
   const addGenerationDate = () => {
     setGenerationDates((prev) => [...prev, createGenerationDate()])
   }
@@ -391,7 +373,7 @@ export default function DeliveriesPage() {
       const dates = [...prev]
       dates[dateIndex] = {
         ...dates[dateIndex],
-        deliveries: [...dates[dateIndex].deliveries, createGenerationDelivery()]
+        deliveries: [...dates[dateIndex].deliveries, createGenerationDelivery()],
       }
       return dates
     })
@@ -403,7 +385,7 @@ export default function DeliveriesPage() {
       if (dates[dateIndex].deliveries.length === 1) return prev
       dates[dateIndex] = {
         ...dates[dateIndex],
-        deliveries: dates[dateIndex].deliveries.filter((_, idx) => idx !== deliveryIndex)
+        deliveries: dates[dateIndex].deliveries.filter((_, idx) => idx !== deliveryIndex),
       }
       return dates
     })
@@ -415,7 +397,7 @@ export default function DeliveriesPage() {
       const delivery = dates[dateIndex].deliveries[deliveryIndex]
       dates[dateIndex].deliveries[deliveryIndex] = {
         ...delivery,
-        route: [...delivery.route, createGenerationPoint(delivery.route.length + 1)]
+        route: [...delivery.route, createGenerationPoint(delivery.route.length + 1)],
       }
       return dates
     })
@@ -428,20 +410,26 @@ export default function DeliveriesPage() {
       if (delivery.route.length === 1) return prev
       dates[dateIndex].deliveries[deliveryIndex] = {
         ...delivery,
-        route: delivery.route.filter((_, idx) => idx !== pointIndex)
+        route: delivery.route.filter((_, idx) => idx !== pointIndex),
       }
       return dates
     })
   }
 
-  const updateRoutePointField = (dateIndex, deliveryIndex, pointIndex, field, value) => {
+  const updateRoutePointField = (
+    dateIndex,
+    deliveryIndex,
+    pointIndex,
+    field,
+    value,
+  ) => {
     setGenerationDates((prev) => {
       const dates = [...prev]
       const route = [...dates[dateIndex].deliveries[deliveryIndex].route]
       route[pointIndex] = { ...route[pointIndex], [field]: value }
       dates[dateIndex].deliveries[deliveryIndex] = {
         ...dates[dateIndex].deliveries[deliveryIndex],
-        route
+        route,
       }
       return dates
     })
@@ -453,7 +441,7 @@ export default function DeliveriesPage() {
       const delivery = dates[dateIndex].deliveries[deliveryIndex]
       dates[dateIndex].deliveries[deliveryIndex] = {
         ...delivery,
-        products: [...delivery.products, { productId: '', quantity: 1 }]
+        products: [...delivery.products, { productId: '', quantity: 1 }],
       }
       return dates
     })
@@ -465,20 +453,26 @@ export default function DeliveriesPage() {
       const delivery = dates[dateIndex].deliveries[deliveryIndex]
       dates[dateIndex].deliveries[deliveryIndex] = {
         ...delivery,
-        products: delivery.products.filter((_, idx) => idx !== productIndex)
+        products: delivery.products.filter((_, idx) => idx !== productIndex),
       }
       return dates
     })
   }
 
-  const updateDeliveryProductField = (dateIndex, deliveryIndex, productIndex, field, value) => {
+  const updateDeliveryProductField = (
+    dateIndex,
+    deliveryIndex,
+    productIndex,
+    field,
+    value,
+  ) => {
     setGenerationDates((prev) => {
       const dates = [...prev]
-      const products = [...dates[dateIndex].deliveries[deliveryIndex].products]
-      products[productIndex] = { ...products[productIndex], [field]: value }
+      const productsList = [...dates[dateIndex].deliveries[deliveryIndex].products]
+      productsList[productIndex] = { ...productsList[productIndex], [field]: value }
       dates[dateIndex].deliveries[deliveryIndex] = {
         ...dates[dateIndex].deliveries[deliveryIndex],
-        products
+        products: productsList,
       }
       return dates
     })
@@ -488,7 +482,6 @@ export default function DeliveriesPage() {
     event.preventDefault()
     setGenerationError(null)
     try {
-      // Конвертируем структурированные данные в формат API
       const deliveryData = {}
       for (const dateEntry of generationDates) {
         if (!dateEntry.date) continue
@@ -496,14 +489,14 @@ export default function DeliveriesPage() {
           route: delivery.route.map((point) => ({
             sequence: Number(point.sequence),
             latitude: Number(point.latitude),
-            longitude: Number(point.longitude)
+            longitude: Number(point.longitude),
           })),
           products: delivery.products
             .filter((p) => p.productId)
             .map((p) => ({
               productId: Number(p.productId),
-              quantity: Number(p.quantity)
-            }))
+              quantity: Number(p.quantity),
+            })),
         }))
       }
       const response = await api.deliveries.generate(token, { deliveryData })
@@ -514,7 +507,8 @@ export default function DeliveriesPage() {
     }
   }
 
-  // === Функции для расчета маршрута ===
+  // расчёт маршрута
+
   const addCalcRoutePoint = () => {
     setRoutePoints((prev) => [...prev, createRoutePoint()])
   }
@@ -541,7 +535,7 @@ export default function DeliveriesPage() {
     try {
       const points = routePoints.map((p) => ({
         latitude: Number(p.latitude),
-        longitude: Number(p.longitude)
+        longitude: Number(p.longitude),
       }))
       setCalculatingRoute(true)
       const response = await api.route.calculate(token, { points })
