@@ -4,3 +4,8 @@ export const LOGIN_SECURITY = {
   MIN_LOGIN_LENGTH: 3,
   MIN_PASSWORD_LENGTH: 6,
 }
+
+export const TOKEN_POLICY = {
+  LIFETIME_MS: 60 * 60 * 1000,       // 1 час
+  REFRESH_THRESHOLD_MS: 5 * 60 * 1000,
+}

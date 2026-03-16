@@ -1,3 +1,4 @@
+import { TOKEN_POLICY } from '../config/securityConfig.js'
 import { createContext, useContext, useMemo, useState, useEffect, useCallback } from 'react'
 import { apiRequest } from '../api/client.js'
 
@@ -8,9 +9,6 @@ const USER_KEY = 'cms_user'
 const LEGACY_TOKEN_KEY = 'auth_token'
 const LEGACY_USER_KEY = 'current_user'
 const SESSION_KEY = 'session_id'
-
-const TOKEN_EXPIRY_MS = 3600000
-const REFRESH_THRESHOLD_MS = 300000
 
 function isTokenExpired(token) {
   if (!token) return true
