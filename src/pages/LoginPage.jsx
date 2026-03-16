@@ -1,3 +1,4 @@
+import { LOGIN_SECURITY } from '../config/securityConfig.js'
 import { useEffect, useState, useCallback, useMemo } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../state/AuthContext.jsx'
@@ -17,11 +18,11 @@ function validatePassword(password) {
 
 function validateLoginForm(login, password) {
   const errors = []
-  if (!login || login.length < 3) {
-    errors.push('Логин должен содержать минимум 3 символа')
+  if (!login || login.length < LOGIN_SECURITY.MIN_LOGIN_LENGTH) {
+    errors.push(`Логин должен содержать минимум ${LOGIN_SECURITY.MIN_LOGIN_LENGTH} символа`)
   }
-  if (!password || password.length < MIN_PASSWORD_LENGTH) {
-    errors.push('Пароль должен содержать минимум 6 символов')
+  if (!password || password.length < LOGIN_SECURITY.MIN_PASSWORD_LENGTH) {
+    errors.push(`Пароль должен содержать минимум ${LOGIN_SECURITY.MIN_PASSWORD_LENGTH} символов`)
   }
   return errors
 }

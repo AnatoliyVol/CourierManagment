@@ -1,0 +1,6 @@
+export const LOGIN_SECURITY = {
+  MAX_ATTEMPTS: 5,
+  LOCKOUT_DURATION_MS: 5 * 60 * 1000,   // 5 минут
+  MIN_LOGIN_LENGTH: 3,
+  MIN_PASSWORD_LENGTH: 6,
+}
