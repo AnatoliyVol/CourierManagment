@@ -3,6 +3,7 @@ import { api, oldApi } from '../api/endpoints.js'
 import { useAuth } from '../state/AuthContext.jsx'
 import { formatDate, formatTimestamp, formatCurrency, calculateDateDiff } from '../utils/format.js'
 import { DELIVERY_STATUS_MAP, FEATURES, APP_NAME } from '../constants.js'
+import { todayIso } from '../domain/deliverySelectors.js'
 
 
 const REFRESH_INTERVAL = 30000
@@ -20,8 +21,7 @@ function groupByStatus(items) {
 
 
 function isToday(dateString) {
-  const today = new Date().toISOString().slice(0, 10)
-  return dateString === today
+  return dateString === todayIso()
 }
 
 
@@ -40,13 +40,13 @@ export default function DashboardPage() {
   const [error, setError] = useState(null)
   const [data, setData] = useState({})
 
-  
+
   const [lastRefresh, setLastRefresh] = useState(Date.now())
   const [autoRefresh, setAutoRefresh] = useState(false)
   const [selectedPeriod, setSelectedPeriod] = useState('week')
   const [chartData, setChartData] = useState(null)
 
-  
+
   const stats = useMemo(() => {
     if (data.deliveries) {
       return calculateStats(data.deliveries)
@@ -61,12 +61,12 @@ export default function DashboardPage() {
     return {}
   }, [data.deliveries])
 
-  
+
   const refreshData = useCallback(() => {
     setLastRefresh(Date.now())
   }, [])
 
-  
+
   useEffect(() => {
     if (!autoRefresh) return
     const interval = setInterval(() => {
@@ -78,7 +78,7 @@ export default function DashboardPage() {
   useEffect(() => {
     let ignore = false
 
-    
+
     const loadStartTime = Date.now()
 
     const load = async () => {
@@ -225,9 +225,8 @@ export default function DashboardPage() {
   }
 
   const deliveries = data.deliveries || []
-  const today = new Date().toISOString().slice(0, 10)
-  const todayDeliveries = deliveries.filter(
-    (delivery) => delivery.deliveryDate === today
+  const todayDeliveries = deliveries.filter((delivery) =>
+    isToday(delivery.deliveryDate)
   )
 
   return (

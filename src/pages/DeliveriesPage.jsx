@@ -4,6 +4,12 @@ import { DELIVERY_STATUSES, DELIVERY_STATUS_MAP, LEGACY_STATUSES, ERROR_MESSAGES
 import DeliveryDetails from '../components/deliveries/DeliveryDetails.jsx'
 import { useAuth } from '../state/AuthContext.jsx'
 import { formatDate, formatTimestamp, formatTime, calculateDateDiff, isValidDate } from '../utils/format.js'
+import {
+  deliveryToForm,
+  formToPayload,
+  generationDatesToDeliveryData,
+  routePointsToPayload
+} from '../domain/deliveryMapper.js'
 
 
 const MAX_POINTS_PER_DELIVERY = 20
@@ -291,24 +297,7 @@ export default function DeliveriesPage() {
     event.preventDefault()
     setFormError(null)
     try {
-      const payload = {
-        courierId: Number(form.courierId),
-        vehicleId: Number(form.vehicleId),
-        deliveryDate: form.deliveryDate,
-        timeStart: form.timeStart,
-        timeEnd: form.timeEnd,
-        points: form.points.map((point, idx) => ({
-          sequence: Number(point.sequence || idx + 1),
-          latitude: Number(point.latitude),
-          longitude: Number(point.longitude),
-          products: point.products
-            .filter((product) => product.productId)
-            .map((product) => ({
-              productId: Number(product.productId),
-              quantity: Number(product.quantity)
-            }))
-        }))
-      }
+      const payload = formToPayload(form)
 
       if (editingDelivery) {
         await api.deliveries.update(token, editingDelivery.id, payload)
@@ -338,22 +327,7 @@ export default function DeliveriesPage() {
   const handleEditDelivery = (delivery) => {
     if (!delivery.canEdit) return
     setEditingDelivery(delivery)
-    setForm({
-      courierId: delivery.courier?.id || '',
-      vehicleId: delivery.vehicle?.id || '',
-      deliveryDate: delivery.deliveryDate,
-      timeStart: delivery.timeStart,
-      timeEnd: delivery.timeEnd,
-      points: delivery.deliveryPoints.map((point) => ({
-        sequence: point.sequence,
-        latitude: point.latitude,
-        longitude: point.longitude,
-        products: point.products.map((product) => ({
-          productId: product.product.id,
-          quantity: product.quantity
-        }))
-      }))
-    })
+    setForm(deliveryToForm(delivery))
   }
 
   const applyFilters = (event) => {
@@ -488,24 +462,7 @@ export default function DeliveriesPage() {
     event.preventDefault()
     setGenerationError(null)
     try {
-      // Конвертируем структурированные данные в формат API
-      const deliveryData = {}
-      for (const dateEntry of generationDates) {
-        if (!dateEntry.date) continue
-        deliveryData[dateEntry.date] = dateEntry.deliveries.map((delivery) => ({
-          route: delivery.route.map((point) => ({
-            sequence: Number(point.sequence),
-            latitude: Number(point.latitude),
-            longitude: Number(point.longitude)
-          })),
-          products: delivery.products
-            .filter((p) => p.productId)
-            .map((p) => ({
-              productId: Number(p.productId),
-              quantity: Number(p.quantity)
-            }))
-        }))
-      }
+      const deliveryData = generationDatesToDeliveryData(generationDates)
       const response = await api.deliveries.generate(token, { deliveryData })
       setGenerationResult(response)
       await loadDeliveries()
@@ -539,10 +496,7 @@ export default function DeliveriesPage() {
     setRouteError(null)
     setRouteResult(null)
     try {
-      const points = routePoints.map((p) => ({
-        latitude: Number(p.latitude),
-        longitude: Number(p.longitude)
-      }))
+      const points = routePointsToPayload(routePoints)
       setCalculatingRoute(true)
       const response = await api.route.calculate(token, { points })
       setRouteResult(response)
@@ -1013,168 +967,4 @@ export default function DeliveriesPage() {
                               }
                               required
                             />
-                            {delivery.route.length > 1 && (
-                              <button
-                                type="button"
-                                className="btn ghost danger"
-                                onClick={() => removeRoutePointFromDelivery(dateIndex, deliveryIndex, pointIndex)}
-                              >
-                                ×
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-
-                      <div className="products-block">
-                        <div className="section-head">
-                          <p>Товары</p>
-                          <button
-                            className="btn ghost"
-                            type="button"
-                            onClick={() => addProductToDelivery(dateIndex, deliveryIndex)}
-                          >
-                            Добавить товар
-                          </button>
-                        </div>
-                        {delivery.products.map((product, productIndex) => (
-                          <div key={productIndex} className="product-row">
-                            <select
-                              value={product.productId}
-                              onChange={(e) =>
-                                updateDeliveryProductField(dateIndex, deliveryIndex, productIndex, 'productId', e.target.value)
-                              }
-                            >
-                              <option value="">Выберите товар</option>
-                              {products.map((item) => (
-                                <option key={item.id} value={item.id}>
-                                  {item.name}
-                                </option>
-                              ))}
-                            </select>
-                            <input
-                              type="number"
-                              min="1"
-                              placeholder="Кол-во"
-                              value={product.quantity}
-                              onChange={(e) =>
-                                updateDeliveryProductField(dateIndex, deliveryIndex, productIndex, 'quantity', e.target.value)
-                              }
-                            />
-                            <button
-                              type="button"
-                              className="btn ghost danger"
-                              onClick={() => removeProductFromDelivery(dateIndex, deliveryIndex, productIndex)}
-                            >
-                              ×
-                            </button>
-                          </div>
-                        ))}
-                        {delivery.products.length === 0 && (
-                          <p className="muted">Добавьте товары для этой доставки</p>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-          <button className="btn primary">Запустить генерацию</button>
-        </form>
-        {generationResult && (
-          <div className="alert success">
-            Создано доставок: {generationResult.totalGenerated}
-          </div>
-        )}
-      </section>
-
-      <section className="card">
-        <div className="section-head">
-          <h2>Расчет маршрута</h2>
-          <button className="btn ghost" type="button" onClick={addCalcRoutePoint}>
-            Добавить точку
-          </button>
-        </div>
-        <p className="muted">
-          Быстрая проверка расстояния и времени прохождения маршрута.
-          Минимум 2 точки.
-        </p>
-        {routeError && <div className="alert danger">{routeError}</div>}
-        <form className="form-grid" onSubmit={handleCalculateRoute}>
-          <div className="points-section">
-            {routePoints.map((point, index) => (
-              <div key={index} className="route-point-row">
-                <span className="point-number">{index + 1}</span>
-                <label className="form-field">
-                  <span>Широта</span>
-                  <input
-                    type="number"
-                    step="0.0001"
-                    placeholder="55.7558"
-                    value={point.latitude}
-                    onChange={(e) => updateCalcRoutePointField(index, 'latitude', e.target.value)}
-                    required
-                  />
-                </label>
-                <label className="form-field">
-                  <span>Долгота</span>
-                  <input
-                    type="number"
-                    step="0.0001"
-                    placeholder="37.6173"
-                    value={point.longitude}
-                    onChange={(e) => updateCalcRoutePointField(index, 'longitude', e.target.value)}
-                    required
-                  />
-                </label>
-                {routePoints.length > 2 && (
-                  <button
-                    type="button"
-                    className="btn ghost danger"
-                    onClick={() => removeCalcRoutePoint(index)}
-                  >
-                    ×
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-          <button className="btn primary" disabled={calculatingRoute}>
-            {calculatingRoute ? 'Расчет...' : 'Рассчитать'}
-          </button>
-        </form>
-        {routeResult && (
-          <div className="list">
-            <div>
-              <strong>Расстояние</strong>
-              <p className="muted">{routeResult.distanceKm} км</p>
-            </div>
-            <div>
-              <strong>Время в пути</strong>
-              <p className="muted">{routeResult.durationMinutes} мин</p>
-            </div>
-            {routeResult.suggestedTime && (
-              <div>
-                <strong>Рекомендация</strong>
-                <p className="muted">
-                  {routeResult.suggestedTime.start} —{' '}
-                  {routeResult.suggestedTime.end}
-                </p>
-              </div>
-            )}
-          </div>
-        )}
-      </section>
-
-      {selectedDelivery && (
-        <div className="card">
-          <DeliveryDetails
-            delivery={selectedDelivery}
-            onClose={() => setSelectedDelivery(null)}
-          />
-        </div>
-      )}
-    </div>
-  )
-}
+                            {delivery.route.length > 1
