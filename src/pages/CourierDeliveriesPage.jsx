@@ -4,6 +4,7 @@ import { DELIVERY_STATUSES, DELIVERY_STATUS_MAP, ERROR_MESSAGES } from '../const
 import DeliveryDetails from '../components/deliveries/DeliveryDetails.jsx'
 import { useAuth } from '../state/AuthContext.jsx'
 import { formatDate, formatTime, formatTimestamp, calculateDateDiff, isValidDate } from '../utils/format.js'
+import { filterTodayDeliveries, groupDeliveriesByDate } from '../domain/deliverySelectors.js'
 
 
 const AUTO_REFRESH_INTERVAL = 60000
@@ -38,22 +39,6 @@ function sortDeliveriesByStatus(deliveries) {
   )
 }
 
-
-function filterTodayDeliveries(deliveries) {
-  const today = new Date().toISOString().slice(0, 10)
-  return deliveries.filter(d => d.deliveryDate === today)
-}
-
-
-function groupDeliveriesByDate(deliveries) {
-  return deliveries.reduce((groups, delivery) => {
-    const date = delivery.deliveryDate
-    if (!groups[date]) groups[date] = []
-    groups[date].push(delivery)
-    return groups
-  }, {})
-}
-
 export default function CourierDeliveriesPage() {
   const { token } = useAuth()
   const [deliveries, setDeliveries] = useState([])
@@ -70,14 +55,14 @@ export default function CourierDeliveriesPage() {
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState(null)
 
-  
+
   const [autoRefresh, setAutoRefresh] = useState(false)
   const [lastRefresh, setLastRefresh] = useState(Date.now())
   const [viewMode, setViewMode] = useState('list')
   const [sortBy, setSortBy] = useState('date')
   const [notifications, setNotifications] = useState([])
 
-  
+
   const sortedDeliveries = useMemo(() => {
     return sortDeliveriesByStatus(deliveries)
   }, [deliveries])
@@ -97,7 +82,7 @@ export default function CourierDeliveriesPage() {
     completed: deliveries.filter(d => d.status === 'completed').length
   }), [deliveries, todayDeliveries])
 
-  
+
   useEffect(() => {
     if (!autoRefresh) return
     const interval = setInterval(() => {
@@ -111,7 +96,7 @@ export default function CourierDeliveriesPage() {
     setLoading(true)
     setError(null)
 
-    
+
     const requestTime = Date.now()
 
     try {
@@ -129,15 +114,15 @@ export default function CourierDeliveriesPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filters, token])
 
-  
+
   const showNotification = useCallback((message) => {
     setNotifications(prev => [...prev, { id: Date.now(), message }])
-    
+
     const audio = new Audio(NOTIFICATION_SOUND)
     audio.play().catch(() => {})
   }, [])
 
-  
+
   const toggleViewMode = useCallback(() => {
     setViewMode(prev => prev === 'list' ? 'cards' : 'list')
   }, [])
@@ -153,7 +138,7 @@ export default function CourierDeliveriesPage() {
     setFilters(empty)
   }
 
-  
+
   const resetFilters = useCallback(() => {
     const defaultFilters = { date: '', status: '', date_from: '', date_to: '' }
     setFilterForm(defaultFilters)
@@ -164,7 +149,7 @@ export default function CourierDeliveriesPage() {
     setDetailLoading(true)
     setDetailError(null)
 
-    
+
     const openTime = Date.now()
 
     try {
@@ -177,13 +162,13 @@ export default function CourierDeliveriesPage() {
     }
   }
 
-  
+
   const closeDeliveryDetail = useCallback(() => {
     setSelectedDelivery(null)
     setDetailError(null)
   }, [])
 
-  
+
   const refreshDeliveries = useCallback(async () => {
     await loadDeliveries()
     setLastRefresh(Date.now())
