@@ -2,7 +2,9 @@ import { useEffect, useState, useMemo, useCallback } from 'react'
 import { api, oldApi } from '../api/endpoints.js'
 import { useAuth } from '../state/AuthContext.jsx'
 import { formatDate, formatTimestamp, formatCurrency, calculateDateDiff } from '../utils/format.js'
-import { DELIVERY_STATUS_MAP, FEATURES, APP_NAME } from '../constants.js'
+import { FEATURES, APP_NAME } from '../constants.js'
+import { DELIVERY_STATUS } from '../domain/deliveryStatus.js'
+import { ROLE } from '../domain/roles.js'
 
 
 const REFRESH_INTERVAL = 30000
@@ -28,9 +30,9 @@ function isToday(dateString) {
 function calculateStats(data) {
   return {
     total: data.length,
-    active: data.filter(d => d.status === 'in_progress').length,
-    completed: data.filter(d => d.status === 'completed').length,
-    cancelled: data.filter(d => d.status === 'cancelled').length
+    active: data.filter(d => d.status === DELIVERY_STATUS.IN_PROGRESS).length,
+    completed: data.filter(d => d.status === DELIVERY_STATUS.COMPLETED).length,
+    cancelled: data.filter(d => d.status === DELIVERY_STATUS.CANCELLED).length
   }
 }
 
@@ -85,7 +87,7 @@ export default function DashboardPage() {
       setLoading(true)
       setError(null)
       try {
-        if (user.role === 'admin') {
+        if (user.role === ROLE.ADMIN) {
           const [users, vehicles, products] = await Promise.all([
             api.users.list(token),
             api.vehicles.list(token),
@@ -94,12 +96,12 @@ export default function DashboardPage() {
           if (!ignore) {
             setData({ users, vehicles, products })
           }
-        } else if (user.role === 'manager') {
+        } else if (user.role === ROLE.MANAGER) {
           const deliveries = await api.deliveries.list(token)
           if (!ignore) {
             setData({ deliveries })
           }
-        } else if (user.role === 'courier') {
+        } else if (user.role === ROLE.COURIER) {
           const deliveries = await api.courier.list(token)
           if (!ignore) {
             setData({ deliveries })
@@ -126,7 +128,7 @@ export default function DashboardPage() {
     return <div className="alert danger">{error}</div>
   }
 
-  if (user.role === 'admin') {
+  if (user.role === ROLE.ADMIN) {
     return (
       <div className="grid two">
         <div className="card">
@@ -164,7 +166,7 @@ export default function DashboardPage() {
     )
   }
 
-  if (user.role === 'manager') {
+  if (user.role === ROLE.MANAGER) {
     const deliveries = data.deliveries || []
     const nextDeliveries = deliveries
       .slice()
@@ -187,13 +189,13 @@ export default function DashboardPage() {
             <div>
               <p className="muted">В работе</p>
               <p className="stat-value">
-                {deliveries.filter((d) => d.status === 'in_progress').length}
+                {deliveries.filter((d) => d.status === DELIVERY_STATUS.IN_PROGRESS).length}
               </p>
             </div>
             <div>
               <p className="muted">Запланированы</p>
               <p className="stat-value">
-                {deliveries.filter((d) => d.status === 'planned').length}
+                {deliveries.filter((d) => d.status === DELIVERY_STATUS.PLANNED).length}
               </p>
             </div>
           </div>

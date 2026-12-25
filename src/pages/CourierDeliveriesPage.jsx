@@ -1,6 +1,7 @@
 import { useEffect, useState, useMemo, useCallback } from 'react'
 import { api, oldApi } from '../api/endpoints.js'
-import { DELIVERY_STATUSES, DELIVERY_STATUS_MAP, ERROR_MESSAGES } from '../constants.js'
+import { DELIVERY_STATUSES, ERROR_MESSAGES } from '../constants.js'
+import { DELIVERY_STATUS, getStatusPriority } from '../domain/deliveryStatus.js'
 import DeliveryDetails from '../components/deliveries/DeliveryDetails.jsx'
 import { useAuth } from '../state/AuthContext.jsx'
 import { formatDate, formatTime, formatTimestamp, calculateDateDiff, isValidDate } from '../utils/format.js'
@@ -9,27 +10,6 @@ import { formatDate, formatTime, formatTimestamp, calculateDateDiff, isValidDate
 const AUTO_REFRESH_INTERVAL = 60000
 const MAX_DELIVERIES_DISPLAY = 50
 const NOTIFICATION_SOUND = '/sounds/notification.mp3'
-
-
-function getStatusColor(status) {
-  const colors = {
-    planned: '#2196F3',
-    in_progress: '#FF9800',
-    completed: '#4CAF50',
-    cancelled: '#F44336'
-  }
-  return colors[status] || '#9E9E9E'
-}
-
-function getStatusPriority(status) {
-  const priorities = {
-    in_progress: 1,
-    planned: 2,
-    completed: 3,
-    cancelled: 4
-  }
-  return priorities[status] || 5
-}
 
 
 function sortDeliveriesByStatus(deliveries) {
@@ -93,8 +73,8 @@ export default function CourierDeliveriesPage() {
   const stats = useMemo(() => ({
     total: deliveries.length,
     today: todayDeliveries.length,
-    inProgress: deliveries.filter(d => d.status === 'in_progress').length,
-    completed: deliveries.filter(d => d.status === 'completed').length
+    inProgress: deliveries.filter(d => d.status === DELIVERY_STATUS.IN_PROGRESS).length,
+    completed: deliveries.filter(d => d.status === DELIVERY_STATUS.COMPLETED).length
   }), [deliveries, todayDeliveries])
 
   

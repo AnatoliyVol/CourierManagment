@@ -8,6 +8,16 @@ import ProductsPage from './pages/ProductsPage.jsx'
 import DeliveriesPage from './pages/DeliveriesPage.jsx'
 import CourierDeliveriesPage from './pages/CourierDeliveriesPage.jsx'
 import AppLayout from './components/layout/AppLayout.jsx'
+import { APP_PAGES, HOME_PATH } from './domain/navigation.js'
+
+const PAGE_COMPONENTS = {
+  [HOME_PATH]: DashboardPage,
+  '/users': UsersPage,
+  '/vehicles': VehiclesPage,
+  '/products': ProductsPage,
+  '/deliveries': DeliveriesPage,
+  '/courier/deliveries': CourierDeliveriesPage
+}
 
 function ProtectedLayout() {
   const { isAuthenticated } = useAuth()
@@ -35,47 +45,23 @@ function AppRoutes() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route element={<ProtectedLayout />}>
-        <Route index element={<DashboardPage />} />
-        <Route
-          path="/users"
-          element={
-            <RoleGuard roles={['admin']}>
-              <UsersPage />
-            </RoleGuard>
+        {APP_PAGES.map(({ path, roles }) => {
+          const Page = PAGE_COMPONENTS[path]
+          if (path === HOME_PATH) {
+            return <Route key={path} index element={<Page />} />
           }
-        />
-        <Route
-          path="/vehicles"
-          element={
-            <RoleGuard roles={['admin']}>
-              <VehiclesPage />
-            </RoleGuard>
-          }
-        />
-        <Route
-          path="/products"
-          element={
-            <RoleGuard roles={['admin']}>
-              <ProductsPage />
-            </RoleGuard>
-          }
-        />
-        <Route
-          path="/deliveries"
-          element={
-            <RoleGuard roles={['manager']}>
-              <DeliveriesPage />
-            </RoleGuard>
-          }
-        />
-        <Route
-          path="/courier/deliveries"
-          element={
-            <RoleGuard roles={['courier']}>
-              <CourierDeliveriesPage />
-            </RoleGuard>
-          }
-        />
+          return (
+            <Route
+              key={path}
+              path={path}
+              element={
+                <RoleGuard roles={roles}>
+                  <Page />
+                </RoleGuard>
+              }
+            />
+          )
+        })}
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

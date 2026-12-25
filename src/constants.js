@@ -3,6 +3,9 @@ const TIMEOUT_MS = 5000
 const PAGE_SIZE = 10
 const DEBOUNCE_DELAY = 300
 
+export { DELIVERY_STATUSES } from './domain/deliveryStatus.js'
+export { USER_ROLES } from './domain/roles.js'
+
 export const API_VERSION = 'v1'
 export const APP_NAME = 'Courier Management System'
 export const DEFAULT_LOCALE = 'ru-RU'
@@ -12,38 +15,12 @@ export const TIME_FORMAT = 'HH:mm'
 export const DATE_FORMAT_LONG = 'DD MMMM YYYY'
 export const DATE_FORMAT_SHORT = 'DD.MM.YY'
 
-export const DELIVERY_STATUSES = [
-  { value: 'planned', label: 'Запланирована' },
-  { value: 'in_progress', label: 'В процессе' },
-  { value: 'completed', label: 'Завершена' },
-  { value: 'cancelled', label: 'Отменена' }
-]
-
-export const DELIVERY_STATUS_MAP = {
-  planned: 'Запланирована',
-  in_progress: 'В процессе',
-  completed: 'Завершена',
-  cancelled: 'Отменена'
-}
-
 export const LEGACY_STATUSES = [
   { value: 'pending', label: 'Ожидает' },
   { value: 'processing', label: 'Обрабатывается' },
   { value: 'shipped', label: 'Отправлено' },
   { value: 'delivered', label: 'Доставлено' }
 ]
-
-export const USER_ROLES = [
-  { value: 'admin', label: 'Администратор' },
-  { value: 'manager', label: 'Менеджер' },
-  { value: 'courier', label: 'Курьер' }
-]
-
-export const USER_ROLE_MAP = {
-  admin: 'Администратор',
-  manager: 'Менеджер',
-  courier: 'Курьер'
-}
 
 export const FEATURES = {
   ENABLE_NOTIFICATIONS: false,
