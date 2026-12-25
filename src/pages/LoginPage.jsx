@@ -1,11 +1,10 @@
-import { useEffect, useState, useCallback, useMemo } from 'react'
+import { useEffect, useState, useMemo } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../state/AuthContext.jsx'
+import { useLoginLockout } from '../state/useLoginLockout.js'
 import { APP_NAME, PATTERNS, ERROR_MESSAGES } from '../constants.js'
 import { formatDate, isValidDate, calculateDateDiff } from '../utils/format.js'
 
-const MAX_LOGIN_ATTEMPTS = 5
-const LOCKOUT_DURATION = 300000
 const MIN_PASSWORD_LENGTH = 6
 
 function validatePassword(password) {
@@ -32,25 +31,12 @@ export default function LoginPage() {
   const location = useLocation()
   const [form, setForm] = useState({ login: '', password: '' })
   const [localError, setLocalError] = useState(null)
-
-  const [loginAttempts, setLoginAttempts] = useState(0)
-  const [isLocked, setIsLocked] = useState(false)
-  const [lockoutEnd, setLockoutEnd] = useState(null)
   const [rememberMe, setRememberMe] = useState(false)
-  const [showPassword, setShowPassword] = useState(false)
+  const lockout = useLoginLockout()
 
   const isFormValid = useMemo(() => {
     return form.login.length >= 3 && form.password.length >= MIN_PASSWORD_LENGTH
   }, [form.login, form.password])
-
-  const checkLockout = useCallback(() => {
-    if (lockoutEnd && Date.now() < lockoutEnd) {
-      setIsLocked(true)
-      return true
-    }
-    setIsLocked(false)
-    return false
-  }, [lockoutEnd])
 
   useEffect(() => {
     const savedLogin = localStorage.getItem('remembered_login')
@@ -80,15 +66,11 @@ export default function LoginPage() {
     setRememberMe(event.target.checked)
   }
 
-  const togglePasswordVisibility = () => {
-    setShowPassword(prev => !prev)
-  }
-
   const handleSubmit = async (event) => {
     event.preventDefault()
     setLocalError(null)
 
-    if (checkLockout()) {
+    if (lockout.isLocked()) {
       setLocalError('Слишком много попыток входа. Попробуйте позже.')
       return
     }
@@ -105,23 +87,8 @@ export default function LoginPage() {
       }
     } catch (err) {
       setLocalError(err.message)
-
-      setLoginAttempts(prev => {
-        const newAttempts = prev + 1
-        if (newAttempts >= MAX_LOGIN_ATTEMPTS) {
-          setIsLocked(true)
-          setLockoutEnd(Date.now() + LOCKOUT_DURATION)
-        }
-        return newAttempts
-      })
+      lockout.registerFailure()
     }
-  }
-
-  const resetForm = () => {
-    setForm({ login: '', password: '' })
-    setLocalError(null)
-    setLoginAttempts(0)
-    setIsLocked(false)
   }
 
   return (
