@@ -4,6 +4,13 @@ import { DELIVERY_STATUSES, DELIVERY_STATUS_MAP, LEGACY_STATUSES, ERROR_MESSAGES
 import DeliveryDetails from '../components/deliveries/DeliveryDetails.jsx'
 import { useAuth } from '../state/AuthContext.jsx'
 import { formatDate, formatTimestamp, formatTime, calculateDateDiff, isValidDate } from '../utils/format.js'
+import {
+  deliveryToForm,
+  formToPayload,
+  generationDatesToDeliveryData,
+  routePointsToPayload
+} from '../domain/deliveryMapper.js'
+import { updateDeliveryAt } from '../domain/generationForm.js'
 
 
 const MAX_POINTS_PER_DELIVERY = 20
@@ -41,13 +48,13 @@ function createDeliveryPoint(seq = 1) {
 }
 
 
-function calculateDistance(lat1, lon1, lat2, lon2) {
+function calculateDistance(from, to) {
   const R = 6371 // Earth's radius in km
-  const dLat = (lat2 - lat1) * Math.PI / 180
-  const dLon = (lon2 - lon1) * Math.PI / 180
+  const dLat = (to.latitude - from.latitude) * Math.PI / 180
+  const dLon = (to.longitude - from.longitude) * Math.PI / 180
   const a =
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+    Math.cos(from.latitude * Math.PI / 180) * Math.cos(to.latitude * Math.PI / 180) *
     Math.sin(dLon / 2) * Math.sin(dLon / 2)
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
   return R * c
@@ -63,10 +70,7 @@ function optimizeRoute(points) {
     let nearestIdx = 0
     let nearestDist = Infinity
     for (let i = 0; i < remaining.length; i++) {
-      const dist = calculateDistance(
-        last.latitude, last.longitude,
-        remaining[i].latitude, remaining[i].longitude
-      )
+      const dist = calculateDistance(last, remaining[i])
       if (dist < nearestDist) {
         nearestDist = dist
         nearestIdx = i
@@ -231,7 +235,7 @@ export default function DeliveriesPage() {
     })
   }
 
-  const updatePointProduct = (pointIndex, productIndex, field, value) => {
+  const updatePointProduct = ({ pointIndex, productIndex }, field, value) => {
     setForm((prev) => {
       const points = [...prev.points]
       const productsInPoint = [...points[pointIndex].products]
@@ -291,24 +295,7 @@ export default function DeliveriesPage() {
     event.preventDefault()
     setFormError(null)
     try {
-      const payload = {
-        courierId: Number(form.courierId),
-        vehicleId: Number(form.vehicleId),
-        deliveryDate: form.deliveryDate,
-        timeStart: form.timeStart,
-        timeEnd: form.timeEnd,
-        points: form.points.map((point, idx) => ({
-          sequence: Number(point.sequence || idx + 1),
-          latitude: Number(point.latitude),
-          longitude: Number(point.longitude),
-          products: point.products
-            .filter((product) => product.productId)
-            .map((product) => ({
-              productId: Number(product.productId),
-              quantity: Number(product.quantity)
-            }))
-        }))
-      }
+      const payload = formToPayload(form)
 
       if (editingDelivery) {
         await api.deliveries.update(token, editingDelivery.id, payload)
@@ -338,22 +325,7 @@ export default function DeliveriesPage() {
   const handleEditDelivery = (delivery) => {
     if (!delivery.canEdit) return
     setEditingDelivery(delivery)
-    setForm({
-      courierId: delivery.courier?.id || '',
-      vehicleId: delivery.vehicle?.id || '',
-      deliveryDate: delivery.deliveryDate,
-      timeStart: delivery.timeStart,
-      timeEnd: delivery.timeEnd,
-      points: delivery.deliveryPoints.map((point) => ({
-        sequence: point.sequence,
-        latitude: point.latitude,
-        longitude: point.longitude,
-        products: point.products.map((product) => ({
-          productId: product.product.id,
-          quantity: product.quantity
-        }))
-      }))
-    })
+    setForm(deliveryToForm(delivery))
   }
 
   const applyFilters = (event) => {
@@ -367,6 +339,9 @@ export default function DeliveriesPage() {
   }
 
   // === Функции для массовой генерации ===
+  // Адреса: deliveryAddress = { dateIndex, deliveryIndex },
+  // pointAddress = { dateIndex, deliveryIndex, pointIndex },
+  // productAddress = { dateIndex, deliveryIndex, productIndex }
   const addGenerationDate = () => {
     setGenerationDates((prev) => [...prev, createGenerationDate()])
   }
@@ -397,115 +372,86 @@ export default function DeliveriesPage() {
     })
   }
 
-  const removeDeliveryFromDate = (dateIndex, deliveryIndex) => {
+  const removeDeliveryFromDate = ({ dateIndex, deliveryIndex }) => {
     setGenerationDates((prev) => {
-      const dates = [...prev]
-      if (dates[dateIndex].deliveries.length === 1) return prev
-      dates[dateIndex] = {
-        ...dates[dateIndex],
-        deliveries: dates[dateIndex].deliveries.filter((_, idx) => idx !== deliveryIndex)
-      }
-      return dates
+      if (prev[dateIndex].deliveries.length === 1) return prev
+      return prev.map((dateEntry, idx) =>
+        idx !== dateIndex
+          ? dateEntry
+          : {
+              ...dateEntry,
+              deliveries: dateEntry.deliveries.filter((_, i) => i !== deliveryIndex)
+            }
+      )
     })
   }
 
-  const addRoutePointToDelivery = (dateIndex, deliveryIndex) => {
-    setGenerationDates((prev) => {
-      const dates = [...prev]
-      const delivery = dates[dateIndex].deliveries[deliveryIndex]
-      dates[dateIndex].deliveries[deliveryIndex] = {
+  const addRoutePointToDelivery = (deliveryAddress) => {
+    setGenerationDates((prev) =>
+      updateDeliveryAt(prev, deliveryAddress, (delivery) => ({
         ...delivery,
         route: [...delivery.route, createGenerationPoint(delivery.route.length + 1)]
-      }
-      return dates
-    })
+      }))
+    )
   }
 
-  const removeRoutePointFromDelivery = (dateIndex, deliveryIndex, pointIndex) => {
-    setGenerationDates((prev) => {
-      const dates = [...prev]
-      const delivery = dates[dateIndex].deliveries[deliveryIndex]
-      if (delivery.route.length === 1) return prev
-      dates[dateIndex].deliveries[deliveryIndex] = {
+  const removeRoutePointFromDelivery = (pointAddress) => {
+    setGenerationDates((prev) =>
+      updateDeliveryAt(prev, pointAddress, (delivery) => {
+        if (delivery.route.length === 1) return delivery
+        return {
+          ...delivery,
+          route: delivery.route.filter((_, idx) => idx !== pointAddress.pointIndex)
+        }
+      })
+    )
+  }
+
+  const updateRoutePointField = (pointAddress, field, value) => {
+    setGenerationDates((prev) =>
+      updateDeliveryAt(prev, pointAddress, (delivery) => ({
         ...delivery,
-        route: delivery.route.filter((_, idx) => idx !== pointIndex)
-      }
-      return dates
-    })
+        route: delivery.route.map((point, idx) =>
+          idx === pointAddress.pointIndex ? { ...point, [field]: value } : point
+        )
+      }))
+    )
   }
 
-  const updateRoutePointField = (dateIndex, deliveryIndex, pointIndex, field, value) => {
-    setGenerationDates((prev) => {
-      const dates = [...prev]
-      const route = [...dates[dateIndex].deliveries[deliveryIndex].route]
-      route[pointIndex] = { ...route[pointIndex], [field]: value }
-      dates[dateIndex].deliveries[deliveryIndex] = {
-        ...dates[dateIndex].deliveries[deliveryIndex],
-        route
-      }
-      return dates
-    })
-  }
-
-  const addProductToDelivery = (dateIndex, deliveryIndex) => {
-    setGenerationDates((prev) => {
-      const dates = [...prev]
-      const delivery = dates[dateIndex].deliveries[deliveryIndex]
-      dates[dateIndex].deliveries[deliveryIndex] = {
+  const addProductToDelivery = (deliveryAddress) => {
+    setGenerationDates((prev) =>
+      updateDeliveryAt(prev, deliveryAddress, (delivery) => ({
         ...delivery,
         products: [...delivery.products, { productId: '', quantity: 1 }]
-      }
-      return dates
-    })
+      }))
+    )
   }
 
-  const removeProductFromDelivery = (dateIndex, deliveryIndex, productIndex) => {
-    setGenerationDates((prev) => {
-      const dates = [...prev]
-      const delivery = dates[dateIndex].deliveries[deliveryIndex]
-      dates[dateIndex].deliveries[deliveryIndex] = {
+  const removeProductFromDelivery = (productAddress) => {
+    setGenerationDates((prev) =>
+      updateDeliveryAt(prev, productAddress, (delivery) => ({
         ...delivery,
-        products: delivery.products.filter((_, idx) => idx !== productIndex)
-      }
-      return dates
-    })
+        products: delivery.products.filter((_, idx) => idx !== productAddress.productIndex)
+      }))
+    )
   }
 
-  const updateDeliveryProductField = (dateIndex, deliveryIndex, productIndex, field, value) => {
-    setGenerationDates((prev) => {
-      const dates = [...prev]
-      const products = [...dates[dateIndex].deliveries[deliveryIndex].products]
-      products[productIndex] = { ...products[productIndex], [field]: value }
-      dates[dateIndex].deliveries[deliveryIndex] = {
-        ...dates[dateIndex].deliveries[deliveryIndex],
-        products
-      }
-      return dates
-    })
+  const updateDeliveryProductField = (productAddress, field, value) => {
+    setGenerationDates((prev) =>
+      updateDeliveryAt(prev, productAddress, (delivery) => ({
+        ...delivery,
+        products: delivery.products.map((product, idx) =>
+          idx === productAddress.productIndex ? { ...product, [field]: value } : product
+        )
+      }))
+    )
   }
 
   const handleGenerateDeliveries = async (event) => {
     event.preventDefault()
     setGenerationError(null)
     try {
-      // Конвертируем структурированные данные в формат API
-      const deliveryData = {}
-      for (const dateEntry of generationDates) {
-        if (!dateEntry.date) continue
-        deliveryData[dateEntry.date] = dateEntry.deliveries.map((delivery) => ({
-          route: delivery.route.map((point) => ({
-            sequence: Number(point.sequence),
-            latitude: Number(point.latitude),
-            longitude: Number(point.longitude)
-          })),
-          products: delivery.products
-            .filter((p) => p.productId)
-            .map((p) => ({
-              productId: Number(p.productId),
-              quantity: Number(p.quantity)
-            }))
-        }))
-      }
+      const deliveryData = generationDatesToDeliveryData(generationDates)
       const response = await api.deliveries.generate(token, { deliveryData })
       setGenerationResult(response)
       await loadDeliveries()
@@ -539,10 +485,7 @@ export default function DeliveriesPage() {
     setRouteError(null)
     setRouteResult(null)
     try {
-      const points = routePoints.map((p) => ({
-        latitude: Number(p.latitude),
-        longitude: Number(p.longitude)
-      }))
+      const points = routePointsToPayload(routePoints)
       setCalculatingRoute(true)
       const response = await api.route.calculate(token, { points })
       setRouteResult(response)
@@ -854,8 +797,7 @@ export default function DeliveriesPage() {
                         value={product.productId}
                         onChange={(event) =>
                           updatePointProduct(
-                            index,
-                            productIndex,
+                            { pointIndex: index, productIndex },
                             'productId',
                             event.target.value
                           )
@@ -874,8 +816,7 @@ export default function DeliveriesPage() {
                         value={product.quantity}
                         onChange={(event) =>
                           updatePointProduct(
-                            index,
-                            productIndex,
+                            { pointIndex: index, productIndex },
                             'quantity',
                             event.target.value
                           )
@@ -963,7 +904,7 @@ export default function DeliveriesPage() {
                           <button
                             type="button"
                             className="btn ghost danger"
-                            onClick={() => removeDeliveryFromDate(dateIndex, deliveryIndex)}
+                            onClick={() => removeDeliveryFromDate({ dateIndex, deliveryIndex })}
                           >
                             Удалить
                           </button>
@@ -976,7 +917,7 @@ export default function DeliveriesPage() {
                           <button
                             className="btn ghost"
                             type="button"
-                            onClick={() => addRoutePointToDelivery(dateIndex, deliveryIndex)}
+                            onClick={() => addRoutePointToDelivery({ dateIndex, deliveryIndex })}
                           >
                             Добавить точку
                           </button>
@@ -989,7 +930,11 @@ export default function DeliveriesPage() {
                               placeholder="№"
                               value={point.sequence}
                               onChange={(e) =>
-                                updateRoutePointField(dateIndex, deliveryIndex, pointIndex, 'sequence', e.target.value)
+                                updateRoutePointField(
+                                  { dateIndex, deliveryIndex, pointIndex },
+                                  'sequence',
+                                  e.target.value
+                                )
                               }
                               style={{ width: '60px' }}
                             />
@@ -999,7 +944,11 @@ export default function DeliveriesPage() {
                               placeholder="Широта"
                               value={point.latitude}
                               onChange={(e) =>
-                                updateRoutePointField(dateIndex, deliveryIndex, pointIndex, 'latitude', e.target.value)
+                                updateRoutePointField(
+                                  { dateIndex, deliveryIndex, pointIndex },
+                                  'latitude',
+                                  e.target.value
+                                )
                               }
                               required
                             />
@@ -1009,7 +958,11 @@ export default function DeliveriesPage() {
                               placeholder="Долгота"
                               value={point.longitude}
                               onChange={(e) =>
-                                updateRoutePointField(dateIndex, deliveryIndex, pointIndex, 'longitude', e.target.value)
+                                updateRoutePointField(
+                                  { dateIndex, deliveryIndex, pointIndex },
+                                  'longitude',
+                                  e.target.value
+                                )
                               }
                               required
                             />
@@ -1017,7 +970,9 @@ export default function DeliveriesPage() {
                               <button
                                 type="button"
                                 className="btn ghost danger"
-                                onClick={() => removeRoutePointFromDelivery(dateIndex, deliveryIndex, pointIndex)}
+                                onClick={() =>
+                                  removeRoutePointFromDelivery({ dateIndex, deliveryIndex, pointIndex })
+                                }
                               >
                                 ×
                               </button>
@@ -1032,7 +987,7 @@ export default function DeliveriesPage() {
                           <button
                             className="btn ghost"
                             type="button"
-                            onClick={() => addProductToDelivery(dateIndex, deliveryIndex)}
+                            onClick={() => addProductToDelivery({ dateIndex, deliveryIndex })}
                           >
                             Добавить товар
                           </button>
@@ -1042,7 +997,11 @@ export default function DeliveriesPage() {
                             <select
                               value={product.productId}
                               onChange={(e) =>
-                                updateDeliveryProductField(dateIndex, deliveryIndex, productIndex, 'productId', e.target.value)
+                                updateDeliveryProductField(
+                                  { dateIndex, deliveryIndex, productIndex },
+                                  'productId',
+                                  e.target.value
+                                )
                               }
                             >
                               <option value="">Выберите товар</option>
@@ -1058,13 +1017,19 @@ export default function DeliveriesPage() {
                               placeholder="Кол-во"
                               value={product.quantity}
                               onChange={(e) =>
-                                updateDeliveryProductField(dateIndex, deliveryIndex, productIndex, 'quantity', e.target.value)
+                                updateDeliveryProductField(
+                                  { dateIndex, deliveryIndex, productIndex },
+                                  'quantity',
+                                  e.target.value
+                                )
                               }
                             />
                             <button
                               type="button"
                               className="btn ghost danger"
-                              onClick={() => removeProductFromDelivery(dateIndex, deliveryIndex, productIndex)}
+                              onClick={() =>
+                                removeProductFromDelivery({ dateIndex, deliveryIndex, productIndex })
+                              }
                             >
                               ×
                             </button>
